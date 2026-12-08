@@ -5256,9 +5256,14 @@ where
             )
             .into());
         }
-        // Only an invite: other commits that carry Welcomes (recovery, own
-        // devices) keep their own handling of a Welcome that cannot be sent.
-        let invite = matches!(intent, SendIntent::Invite { .. });
+        // Only an invite or a member re-sync, whose replaced leaves would be
+        // lost without their Welcomes: other commits that carry Welcomes
+        // (recovery, own devices) keep their own handling of a Welcome that
+        // cannot be sent.
+        let invite = matches!(
+            intent,
+            SendIntent::Invite { .. } | SendIntent::ResyncMember { .. }
+        );
         self.warm_invite_size_limits(&intent).await;
         let session_effects = self.send_session_intent(intent, context, origin).await?;
         let prepared = self.classify_prepared_session_send(session_effects).await?;
@@ -5363,10 +5368,15 @@ where
         }
     }
 
-    /// [`Self::warm_size_check_limits`] for an invite; no other intent is
-    /// checked for size.
+    /// [`Self::warm_size_check_limits`] for an invite or a member re-sync; no
+    /// other intent is checked for size.
     async fn warm_invite_size_limits(&self, intent: &SendIntent) {
         if let SendIntent::Invite {
+            group_id,
+            key_packages,
+            ..
+        }
+        | SendIntent::ResyncMember {
             group_id,
             key_packages,
             ..
@@ -10618,6 +10628,7 @@ fn supports_deferred_commit_publish(intent: &SendIntent) -> bool {
         intent,
         SendIntent::Invite { .. }
             | SendIntent::RecoverMembers { .. }
+            | SendIntent::ResyncMember { .. }
             | SendIntent::RemoveMembers { .. }
             | SendIntent::AddOwnAccountDevices { .. }
             | SendIntent::RemoveOwnAccountDevices { .. }

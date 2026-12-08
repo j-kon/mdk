@@ -1627,6 +1627,23 @@ impl<S: StorageProvider> Engine<S> {
             }
             if let Some(fanout) = fanout {
                 storage.put_outbound_fanout(fanout)?;
+                // The fanout now owns a member re-sync's publication.
+                if let Some(group_id) = fanout.group_id() {
+                    let commit_ids = bound
+                        .iter()
+                        .filter_map(|(_, origin)| match origin {
+                            UnsealedWelcomeOrigin::StagedCommit(commit_id) => {
+                                Some(commit_id.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    crate::maintenance::retire_bound_resync_evolutions(
+                        storage,
+                        group_id,
+                        &commit_ids,
+                    )?;
+                }
             }
             Ok::<_, EngineError>(bound)
         })?;
@@ -3135,8 +3152,9 @@ impl<S: StorageProvider> Engine<S> {
     /// an additive (invite) commit is safe — it only drops an invitee who never
     /// actually joined — but clearing a Remove/SelfRemove is not. We therefore
     /// scope compatibility crash-recovery to staged commits that remove no
-    /// members. A recovery Preparing descriptor proves the exception: no
-    /// publication handle escaped, so its remove-and-add may be abandoned.
+    /// members. A recovery or member re-sync Preparing descriptor proves the
+    /// exception: no publication handle escaped, so its remove-and-add may be
+    /// abandoned.
     /// Prepared/Attempting recovery instead restores its exact pending handle,
     /// signed commit, and retained Welcomes without reconstructing any bytes.
     fn hydrate_one_stored_group(
@@ -3323,6 +3341,8 @@ impl<S: StorageProvider> Engine<S> {
         // Preparing is the engine's proof that no signed publication handle
         // escaped. Unlike compatibility recovery, this may rewind a commit
         // containing Removes, and must retire its Welcomes in the same unit.
+        // A member re-sync's descriptor leaves in the transaction that binds
+        // its first fanout, so a re-sync found here was never published.
         if let Some(maintenance) = self.storage.maintenance_storage() {
             use cgka_traits::maintenance::{GroupEvolutionPhase, GroupEvolutionSemantic};
             let evolutions = maintenance
@@ -3335,6 +3355,7 @@ impl<S: StorageProvider> Engine<S> {
                         && matches!(
                             &evolution.semantic,
                             GroupEvolutionSemantic::RecoverMembers { .. }
+                                | GroupEvolutionSemantic::ResyncMember { .. }
                         )
                 })
                 .collect();

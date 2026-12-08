@@ -1595,8 +1595,11 @@ impl AppClient {
                 None => {
                     self.stage_and_publish_invite_commit(
                         group_id,
-                        batch_kps,
-                        batch_admins,
+                        SendIntent::Invite {
+                            group_id: group_id.clone(),
+                            key_packages: batch_kps,
+                            initial_admins: batch_admins,
+                        },
                         &audit_context,
                         telemetry,
                         |commit_id_hex| {
@@ -1754,15 +1757,16 @@ impl AppClient {
         Ok(())
     }
 
-    /// Stage and publish a single inline `Add` Commit + staged Welcomes,
-    /// invoking `on_staged(commit_id_hex)` after the commit is prepared and
-    /// before any relay publish begins. Shared by the single-Commit fast path
-    /// and durable batched invite plans.
+    /// Stage and publish a single inline Commit that adds leaves, plus its
+    /// staged Welcomes, invoking `on_staged(commit_id_hex)` after the commit
+    /// is prepared and before any relay publish begins. `intent` is a
+    /// [`SendIntent::Invite`] or [`SendIntent::ResyncMember`] for `group_id`.
+    /// Shared by the single-Commit fast path, durable batched invite plans
+    /// and member re-sync.
     pub(crate) async fn stage_and_publish_invite_commit(
         &mut self,
         group_id: &GroupId,
-        key_packages: Vec<KeyPackage>,
-        initial_admins: Vec<MemberId>,
+        intent: SendIntent,
         audit_context: &AuditEventContext,
         telemetry: Option<&PerformanceRecorder>,
         on_staged: impl FnOnce(&str) -> Result<(), AppError>,
@@ -1783,14 +1787,7 @@ impl AppClient {
         let engine_publish_started_at = PerformanceTimer::start();
         let commit_result = self
             .runtime
-            .confirm_host_change_without_publish_with_audit_context(
-                SendIntent::Invite {
-                    group_id: group_id.clone(),
-                    key_packages,
-                    initial_admins,
-                },
-                audit_context.clone(),
-            )
+            .confirm_host_change_without_publish_with_audit_context(intent, audit_context.clone())
             .await
             .map_err(AppError::from);
 

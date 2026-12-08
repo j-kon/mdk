@@ -1043,7 +1043,10 @@ impl<S: StorageProvider> Engine<S> {
             intent => intent,
         };
         if let Some(reason) = self.outbound_queue_reason(&group_id, &intent)? {
-            if matches!(&intent, SendIntent::RecoverMembers { .. }) {
+            if matches!(
+                &intent,
+                SendIntent::RecoverMembers { .. } | SendIntent::ResyncMember { .. }
+            ) {
                 return Err(EngineError::GroupRecoveryUnsettled { group_id });
             }
             // Retention re-encrypts the payload under the drain-time epoch.
@@ -1227,7 +1230,9 @@ impl<S: StorageProvider> Engine<S> {
         if self.new_protocol_profile == cgka_traits::group::ProtocolProfile::Current
             && matches!(
                 intent,
-                SendIntent::Invite { .. } | SendIntent::RecoverMembers { .. }
+                SendIntent::Invite { .. }
+                    | SendIntent::RecoverMembers { .. }
+                    | SendIntent::ResyncMember { .. }
             )
         {
             // An Invite needs the record to read its profile; an unknown group
@@ -1312,11 +1317,13 @@ impl<S: StorageProvider> Engine<S> {
                 },
             ));
         }
-        if matches!(intent, SendIntent::RecoverMembers { .. })
-            && !self
-                .epoch_manager
-                .state(&group_id)
-                .is_some_and(|state| state.is_stable())
+        if matches!(
+            intent,
+            SendIntent::RecoverMembers { .. } | SendIntent::ResyncMember { .. }
+        ) && !self
+            .epoch_manager
+            .state(&group_id)
+            .is_some_and(|state| state.is_stable())
         {
             return Err(EngineError::GroupRecoveryUnsettled { group_id });
         }
@@ -1326,7 +1333,8 @@ impl<S: StorageProvider> Engine<S> {
         // adds a leaf there; this answers an Invite or a same-account Add
         // before anything is queued, with a reason that names it.
         let adds_devices = match intent {
-            SendIntent::Invite { key_packages, .. } => !key_packages.is_empty(),
+            SendIntent::Invite { key_packages, .. }
+            | SendIntent::ResyncMember { key_packages, .. } => !key_packages.is_empty(),
             SendIntent::AddOwnAccountDevices { siblings, .. } => !siblings.is_empty(),
             _ => false,
         };
@@ -4450,7 +4458,10 @@ impl<S: StorageProvider> Engine<S> {
         intent: SendIntent,
         reissue_attempts: u32,
     ) -> Result<QueuedOutboundIntent, EngineError> {
-        if matches!(&intent, SendIntent::RecoverMembers { .. }) {
+        if matches!(
+            &intent,
+            SendIntent::RecoverMembers { .. } | SendIntent::ResyncMember { .. }
+        ) {
             return Err(EngineError::GroupRecoveryUnsettled { group_id });
         }
         let created_at_ms = self.convergence_now_ms();
@@ -4805,6 +4816,7 @@ fn send_intent_group_id(intent: &SendIntent) -> &GroupId {
         SendIntent::AppMessage { group_id, .. }
         | SendIntent::Invite { group_id, .. }
         | SendIntent::RecoverMembers { group_id, .. }
+        | SendIntent::ResyncMember { group_id, .. }
         | SendIntent::RemoveMembers { group_id, .. }
         | SendIntent::AddOwnAccountDevices { group_id, .. }
         | SendIntent::RemoveOwnAccountDevices { group_id, .. }
@@ -4840,6 +4852,7 @@ pub(crate) fn is_fair_scheduled_intent(
     match intent {
         SendIntent::Invite { .. }
         | SendIntent::RecoverMembers { .. }
+        | SendIntent::ResyncMember { .. }
         | SendIntent::RemoveMembers { .. }
         | SendIntent::UpdateAppComponents { .. }
         | SendIntent::ReplaceDeviceEntry { .. }
